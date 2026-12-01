@@ -102,7 +102,18 @@ const PROFILE_KEY='fcp_agenda_profile';
 function currentAgendaProfile(){return localStorage.getItem(PROFILE_KEY)||''}
 function scopedKey(k){return 'fcp_'+(currentAgendaProfile()||'marilia')+'_'+k}
 function get(k){return JSON.parse(localStorage.getItem(scopedKey(k))||'[]')}
-function put(k,v){localStorage.setItem(scopedKey(k),JSON.stringify(v))}
+function put(k,v){
+  const key=scopedKey(k), serialized=JSON.stringify(v);
+  try{
+    localStorage.setItem(key,serialized);
+    if(localStorage.getItem(key)!==serialized) throw new Error('A gravação não foi confirmada.');
+    return true;
+  }catch(error){
+    console.error('Falha ao salvar no Florescer:',error);
+    alert('Não foi possível salvar este registro neste aparelho. Nenhum campo será apagado. Verifique o espaço disponível e tente novamente.');
+    return false;
+  }
+}
 function clearLarissaWeightHistoryOnce(){
   if(currentAgendaProfile()!=='larissa') return;
   const marker='fcp_larissa_weights_cleared_20261201';
@@ -174,7 +185,22 @@ function makeMonthBoard(y,m){let wrap=document.createElement('div');wrap.classNa
 function renderAgenda(){let host=$('agendaCalendar');if(!host)return;host.innerHTML='';let period=$('agendaPeriod');document.querySelectorAll('#viewDay,#viewWeek,#viewMonth').forEach(b=>{b.className='btn '+(b.id==='view'+agendaMode[0].toUpperCase()+agendaMode.slice(1)?'':'secondary')});if(agendaMode==='day'){period.textContent=dateLabel(selectedAgendaDate);host.append(dayCard(selectedAgendaDate))}else if(agendaMode==='week'){let start=mondayOf(agendaCursor),end=new Date(start);end.setDate(start.getDate()+6);period.textContent=start.toLocaleDateString('pt-BR',{day:'2-digit',month:'short'})+' – '+end.toLocaleDateString('pt-BR',{day:'2-digit',month:'short',year:'numeric'});host.append(makeWeekBoard(start))}else{let y=agendaCursor.getFullYear(),m=agendaCursor.getMonth();period.textContent=new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric'}).format(agendaCursor);host.append(makeMonthBoard(y,m))}}
 $('viewDay').onclick=()=>{agendaMode='day';agendaCursor=new Date(selectedAgendaDate);renderAgenda()};$('viewWeek').onclick=()=>{agendaMode='week';agendaCursor=new Date(selectedAgendaDate);renderAgenda()};$('viewMonth').onclick=()=>{agendaMode='month';agendaCursor=new Date(selectedAgendaDate);renderAgenda()};$('prevPeriod').onclick=()=>moveAgenda(-1);$('nextPeriod').onclick=()=>moveAgenda(1);$('todayPeriod').onclick=()=>{agendaCursor=new Date();agendaCursor.setHours(12,0,0,0);selectedAgendaDate=new Date(agendaCursor);renderAgenda()};function moveAgenda(delta){let d=new Date(agendaMode==='day'?selectedAgendaDate:agendaCursor);if(agendaMode==='day')d.setDate(d.getDate()+delta);else if(agendaMode==='week')d.setDate(d.getDate()+7*delta);else d.setMonth(d.getMonth()+delta);agendaCursor=new Date(d);selectedAgendaDate=new Date(d);renderAgenda()}
 
-function saveCustomEvent(){let title=$('eventTitle').value.trim(),date=$('eventDate').value,time=$('eventTime').value;if(!title||!date||!time){alert('Preencha o compromisso, a data e o horário.');return}if(!confirmAgendaSlot(date,time,null))return;let items=get('custom_events');let item={id:Date.now().toString(),title,date,start:time,color:$('eventColor').value||'Lilás',done:false,cancelled:false,reminder:$('eventReminder').checked,lead:Number($('eventLead').value||0)};items.push(item);put('custom_events',items);$('eventTitle').value='';$('eventTime').value='';$('eventColor').value='';$('eventReminder').checked=false;selectedAgendaDate=new Date(date+'T12:00:00');agendaCursor=new Date(selectedAgendaDate);agendaMode='day';renderAgenda();if(item.reminder){setTimeout(()=>{let msg=document.createElement('p');msg.className='notice';msg.textContent='Compromisso salvo. Toque em “Adicionar ao Calendário” para criar o alerta no iPhone.';$('agendaCalendar').prepend(msg)},0)}}
+function saveCustomEvent(){
+ let title=$('eventTitle').value.trim(),date=$('eventDate').value,time=$('eventTime').value;
+ if(!title||!date||!time){alert('Preencha o compromisso, a data e o horário.');return}
+ if(!confirmAgendaSlot(date,time,null))return;
+ let items=get('custom_events');
+ let item={id:Date.now().toString(),title,date,start:time,color:$('eventColor').value||'Lilás',done:false,cancelled:false,reminder:$('eventReminder').checked,lead:Number($('eventLead').value||0)};
+ items.push(item);
+ if(!put('custom_events',items))return;
+ // Confirma a leitura do registro recém-gravado antes de limpar o formulário.
+ const saved=get('custom_events').some(e=>e.id===item.id&&e.title===item.title&&e.date===item.date&&e.start===item.start);
+ if(!saved){alert('O Florescer não conseguiu confirmar o compromisso salvo. Seus campos foram mantidos para você tentar novamente.');return}
+ $('eventTitle').value='';$('eventTime').value='';$('eventColor').value='';$('eventReminder').checked=false;
+ selectedAgendaDate=new Date(date+'T12:00:00');agendaCursor=new Date(selectedAgendaDate);agendaMode='day';renderAgenda();
+ let msg=document.createElement('p');msg.className='notice';msg.setAttribute('role','status');msg.textContent='✓ Compromisso salvo e confirmado neste aparelho. Ele continuará na agenda quando você fechar e abrir o Florescer.';$('agendaCalendar').prepend(msg);
+ if(item.reminder){let rem=document.createElement('p');rem.className='notice';rem.textContent='Para receber o alerta com o Florescer fechado, toque em “Adicionar ao Calendário” e confirme no iPhone.';$('agendaCalendar').prepend(rem)}
+}
 function downloadCalendarEvent(ev){const start=new Date(ev.date+'T'+ev.start+':00');const end=new Date(start.getTime()+30*60000);const fmt=d=>d.getUTCFullYear()+pad(d.getUTCMonth()+1)+pad(d.getUTCDate())+'T'+pad(d.getUTCHours())+pad(d.getUTCMinutes())+pad(d.getUTCSeconds())+'Z';const esc=v=>String(v).replace(/\\/g,'\\\\').replace(/,/g,'\\,').replace(/;/g,'\\;').replace(/\n/g,'\\n');let alarm='BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:'+esc(ev.title)+'\r\nTRIGGER:-PT'+(Number.isFinite(Number(ev.lead))?Number(ev.lead):10)+'M\r\nEND:VALARM\r\n';let ics='BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Florescer com Proposito//PT-BR\r\nCALSCALE:GREGORIAN\r\nBEGIN:VEVENT\r\nUID:'+ev.id+'@florescer\r\nDTSTAMP:'+fmt(new Date())+'\r\nDTSTART:'+fmt(start)+'\r\nDTEND:'+fmt(end)+'\r\nSUMMARY:'+esc(ev.title)+'\r\n'+alarm+'END:VEVENT\r\nEND:VCALENDAR';let blob=new Blob([ics],{type:'text/calendar;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='florescer-'+ev.date+'-'+ev.id+'.ics';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)}
 $('saveCustomEvent').onclick=saveCustomEvent;$('toggleEventForm').onclick=()=>{const panel=$('eventFormPanel');const opening=panel.style.display==='none';panel.style.display=opening?'block':'none';$('toggleEventForm').textContent=opening?'Fechar formulário':'＋ Novo compromisso';if(opening)panel.scrollIntoView({behavior:'smooth',block:'start'})};
 function searchAgenda(){const q=$('agendaSearch').value.trim().toLocaleLowerCase('pt-BR'),out=$('agendaSearchResults');out.innerHTML='';if(!q){out.textContent='Digite o nome ou a data para localizar um compromisso.';return}const dateMatch=q.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);let target=dateMatch?dateMatch[3]+'-'+pad(Number(dateMatch[2]))+'-'+pad(Number(dateMatch[1])):q;let found=[];const today=new Date();today.setHours(12,0,0,0);for(let i=0;i<366;i++){const d=new Date(today);d.setDate(today.getDate()+i);const key=dateKey(d);eventsFor(d).forEach(ev=>{const label=(ev.title||'').toLocaleLowerCase('pt-BR');if((dateMatch&&key===target)||(!dateMatch&&label.includes(target)))found.push({date:new Date(d),ev})})}if(!found.length){out.textContent='Nenhum compromisso encontrado nos próximos 12 meses.';return}found.slice(0,30).forEach(({date,ev})=>{const item=document.createElement('button');item.type='button';item.className='agenda-event';item.style='width:100%;text-align:left;background:white;border:0;border-top:1px solid var(--line);';const when=document.createElement('span');when.className='agenda-time';when.textContent=date.toLocaleDateString('pt-BR')+(ev.start?' · '+ev.start:'');const title=document.createElement('span');title.textContent=(ev.icon||'📌')+' '+ev.title;item.append(when,title);item.onclick=()=>{selectedAgendaDate=new Date(date);agendaCursor=new Date(date);agendaMode='day';renderAgenda();$('agendaCalendar').scrollIntoView({behavior:'smooth',block:'start'})};out.append(item)})}
